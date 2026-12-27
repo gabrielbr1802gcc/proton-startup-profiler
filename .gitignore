@@ -1,0 +1,23 @@
+# Only project source and reviewed documentation belong in Git.
+*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/CHANGELOG.md
+!/profiler/
+!/profiler/*.py
+!/tests/
+!/tests/test_*.py
+!/.github/
+!/.github/workflows/
+!/.github/workflows/ci.yml
+**/__pycache__/
+**/.env*
+**/*credential*
+**/*secret*
+**/*token*
+**/*.log
+**/*.json*
+**/*.html
+**/*.pem
+**/*.key

@@ -1,0 +1,101 @@
+# Proton Startup Profiler
+
+Measure the time from a Steam launch request to a responsive menu on Linux. The profiler links startup milestones to process and thread activity, resource pressure, NVIDIA telemetry and selected game log events. GTFO (App ID 493520) is the first diagnostic case.
+
+The collector runs locally as the player. It has no telemetry, network client, daemon or Python package dependencies. Steam handles the game launch and its usual network activity. The profiler reads existing logs and Linux counters. It never edits Steam settings, game files, Proton prefixes or shader caches.
+
+## Install
+
+Use Python 3.10+ on Linux. The initial target is Fedora KDE with native Steam. Other distributions with procfs can use the same commands. Optional tools are `nvidia-smi` from the NVIDIA driver, `xprop` for X11/XWayland and `setfacl` from the Fedora `acl` package for local handoff.
+
+```sh
+git clone https://github.com/gabrielbr1802gcc/proton-startup-profiler.git
+cd proton-startup-profiler
+python3 -m profiler --version
+```
+
+Run commands from the checkout in the same desktop account and session as Steam. Keep the terminal open. The game should be closed and Steam ready.
+
+## First GTFO capture
+
+```sh
+python3 -m profiler doctor 493520
+python3 -m profiler record 493520 --launch --proton 10.0-4 --options baseline
+```
+
+1. Check that `doctor` found the expected game directory. A missing prefix before first launch is possible.
+2. The second command requests `steam -applaunch 493520`. Keep existing launch settings for the baseline. The Proton and options arguments are private labels only.
+3. The first matching active X11 window is recorded automatically when visible to the desktop probe. If needed, type **w** and press **Enter** in the terminal when the window appears. This replaces an automatic marker. On Wayland the manual marker may be necessary.
+4. As soon as the menu responds to input, return to the terminal and press **Enter** once. This ends recording and leaves the game running. Account for the delay when switching windows. A log reference to a menu can precede interactivity.
+5. Open the printed `report.html` locally. Inspect the longest intervals and their overlapping events in `report.json`. Ctrl+C or the default 420 s timeout produces a partial report when samples exist.
+
+### Other games and libraries
+
+```sh
+python3 -m profiler doctor 12345 --steam-root /mnt/library
+python3 -m profiler record 12345 --steam-root /mnt/library --exe Example.exe --timeout 600
+```
+
+Replace 12345 and the executable with the actual values. Without `--launch`, press Enter immediately before clicking Play. This mode also works when the Steam command is missing. Default discovery checks XDG data, native Steam, common symlinks, the Flatpak data directory, libraryfolders.vdf and app manifests. Pass the directory containing `steamapps` for a custom library. Container isolation may limit process visibility.
+
+The collector matches same-UID processes using Steam App ID environment fields and follows descendants. It checks process names and the first argument for GTFO.exe or an explicit `--exe`. Otherwise it uses the install directory and Windows executable names, excluding common helpers. Specify `--exe` for launchers and multi-process titles. Short-lived processes between samples may be missed.
+
+### Logs
+
+The collector tails existing or newly created Unity Player.log files under the app's Proton LocalLow tree, legacy Unity output logs, DXVK d3d and dxgi logs in the game root and `~/steam-APPID.log`. Add other files explicitly, including Wine output routed to an existing Proton log or a custom game log.
+
+```sh
+python3 -m profiler record 493520 --launch --log wine=/path/to/wine.log --log game=/path/to/game.log
+```
+
+Supported sources are `unity`, `proton`, `wine`, `dxvk` and `game`. No verbose logging is enabled. Only recognized event categories and counts are retained. The parser starts at the existing end of file, detects common rotations and truncations, skips unwind noise and examines the first 2 KiB of each line. It reads up to 256 KiB per file per sample, keeping the newest chunk during bursts. A skipped chunk is flagged. Times reflect observation and may lag buffered writes. A line contributes to its first matching category. Counts are approximate.
+
+## Read the evidence
+
+The timeline uses Linux boot time relative to the request. Process milestones use kernel process birth ticks for the first identified app and game processes. A process may predate its executable after an exec. Active window time approximates presentation. The menu marker is manual. The default interval is 1 s with an early sample at 0.25 s. Use `--interval 2` to reduce polling. The probe duration covers synchronous reads before serialization. It excludes the asynchronous NVIDIA worker and reporting.
+
+| Signal | Interpretation |
+| --- | --- |
+| App, game and thread CPU | 100% is one logical core. The Linux process leader may differ from the Unity main thread. `activity` includes per-run aliases, leaders, selected busy threads and recognized roles. |
+| Thread state and wait | R is runnable, S sleeping and D uninterruptible. Wait channels depend on kernel permissions. A sampled futex wait cannot identify the lock owner. |
+| I/O and faults | App storage bytes and minor/major faults are interval deltas. Physical disk counters cover common Linux block devices system-wide. Cached reads may produce zero storage bytes. |
+| Memory and PSI | RAM and swap values are KiB. Swap traffic is in pages. Pressure uses deltas of host PSI totals as percentages of elapsed time. |
+| GPU | One persistent nvidia-smi process reports utilization, VRAM in MiB, clocks in MHz and temperature in °C across all clients. Readings include age. Use `--no-gpu` to avoid polling a sleeping GPU. |
+| Shader activity | Compiler-like names and matching log lines are proxies. Unnamed driver workers may be invisible. |
+
+Missing counters are null. App totals sum available deltas. New tasks need two observations. Candidate bottlenecks are ranked by the duration of consecutive samples meeting thresholds in `profiler/analysis.py`. A sampled wait is a snapshot. Its interval gives an estimate, with uncertainty at both boundaries.
+
+For GTFO, distinguish time before game creation, time to the window and time from the window to the menu. Align PreloadManager timeouts, asset, prefab, scene, datablock and rundown events with the busiest threads. Compare intervals with app reads, major faults and I/O pressure. Check CPU, compiler activity and VRAM over the same interval. Wwise starvation, DispatcherQueue, PlayFab and video messages can accompany other work. Their counts alone cannot establish the bottleneck. Investigate a specific overlapping interval before changing a setting.
+
+## Compare and reanalyze
+
+Each launch creates a new private directory under `$XDG_STATE_HOME/proton-startup-profiler/APPID/`, defaulting to `~/.local/state/proton-startup-profiler/APPID/`. A UTC timestamp and random suffix distinguish runs. Keep the same launch and marking method. Record the actual Proton version and a short non-sensitive label for existing settings. Change one variable per comparison and account for warm caches.
+
+```sh
+python3 -m profiler analyze /path/to/run-A
+python3 -m profiler compare /path/to/run-A /path/to/run-B
+```
+
+Compare lists local labels, milestones in seconds and the menu difference relative to the first run. Analyze rebuilds JSON and HTML from the local samples. No additional game launch is required.
+
+## Privacy and local handoff
+
+Keep `meta.json` and `samples.jsonl` private. They contain labels, process and thread names, local identifiers and wait channels. Never put secrets in labels. Environment values, raw log text, window titles and command lines are excluded from the saved data.
+
+The shareable reports use an allowlist of metrics, relative times, App ID, category names and anonymous identifiers. They omit local usernames, paths, launch labels, raw PIDs and absolute timestamps. Resource capacities and game activity are still visible. Review before sharing. The repository ignores generated files by default.
+
+To share only the sanitized JSON with a different local analyst account, replace `analyst` with that account name.
+
+```sh
+python3 -m profiler share /path/to/run-A --share-with analyst
+```
+
+You can also append `--share-with analyst` to `record`. A new private directory under `/var/tmp` grants that account traversal only and read-only access to a single regenerated JSON file via POSIX ACLs. Give the analyst the printed file path. The recipient needs access to the same filesystem. If ACL setup fails, local reports remain available. To revoke access, delete the exported copy and its empty directory. The collector needs no administrator privileges.
+
+## Development
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+Tests use synthetic Steam metadata, logs and a short Linux process. The CLI is in `profiler/__main__.py`. Collection uses `collect.py`, `steam.py`, `linux.py`, `sensors.py` and `events.py`. Analysis and rendering live in `analysis.py` and `report.py`. Releases follow semantic versioning. See [CHANGELOG.md](CHANGELOG.md) and the [MIT license](LICENSE).
