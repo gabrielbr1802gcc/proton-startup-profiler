@@ -118,7 +118,7 @@ exec -a GTFO.exe /usr/bin/sleep 3
         cmd = [sys.executable, "-m", "profiler"]
         args = ["record", "493520", "--steam-root", str(self.steam), "--launch", "--no-gpu",
                 "--proton", "10.0-4", "--options", "private-option", "--interval", "0.25",
-                "--timeout", "6"]
+                "--timeout", "6", "--post-menu", "0.5"]
         with subprocess.Popen(cmd + args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True) as proc:
             run_dir = self.root / "proton-startup-profiler/493520"
@@ -130,7 +130,8 @@ exec -a GTFO.exe /usr/bin/sleep 3
                 time.sleep(0.05)
             log = self.apps / "compatdata/493520/pfx/drive_c/users/steamuser/AppData/LocalLow/X/Y/Player.log"
             log.parent.mkdir(parents=True)
-            log.write_text("Voice Starvation /home/private-name\n")
+            log.write_text("Voice Starvation /home/private-name\n" + "Rundown\n" * 128 +
+                           "MainMenu\n" * 22 + "PlayFab\n" * 2)
             stdout, stderr = proc.communicate("w\n\n", timeout=8)
             self.assertEqual(proc.returncode, 0, (stdout, stderr))
         directory = samples[0].parent
@@ -139,7 +140,14 @@ exec -a GTFO.exe /usr/bin/sleep 3
         self.assertEqual(report, analyze(directory))
         self.assertIsNotNone(report["marks_s"]["game_process"])
         self.assertIn("window_to_menu", report["phases_s"])
-        self.assertEqual(report["events"], {"unity.audio_starvation": 1})
+        self.assertEqual(report["events"]["unity.audio_starvation"], 1)
+        self.assertIsNotNone(report["marks_s"]["menu_initialization"])
+        self.assertEqual(report["marks_s"]["menu_interactive"], report["marks_s"]["menu"])
+        self.assertGreaterEqual(report["phases_s"]["menu_interactive_to_collection_end"], 0.49)
+        self.assertGreater(report["overhead"]["cpu_s"], 0)
+        self.assertGreater(report["overhead"]["wchar"], 0)
+        self.assertGreater(report["coverage"]["thread_io"], 0)
+        self.assertIn("unity", report["log_sources"])
         self.assertEqual(report["window_source"], "manual")
         self.assertTrue(any(r["game_cpu"] is not None for r in report["timeline"]))
         html = (directory / "report.html").read_text()

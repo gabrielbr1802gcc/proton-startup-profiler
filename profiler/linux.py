@@ -9,6 +9,7 @@ from pathlib import Path
 PROC = Path("/proc")
 HZ = os.sysconf("SC_CLK_TCK")
 PAGE_KB = os.sysconf("SC_PAGE_SIZE") // 1024
+IO_FIELDS = ("rchar", "wchar", "read_bytes", "write_bytes")
 SHADER = re.compile(r"shader|dxvk[- ]?(?:comp|pipe)|pipeline|fossilize|vkd3d[- ]?comp", re.I)
 
 
@@ -43,6 +44,10 @@ def delta(current, previous, key):
     if key in current and key in previous and current[key] >= previous[key]:
         return current[key] - previous[key]
     return None
+
+
+def io_delta(current, previous):
+    return {key: delta(current, previous, key) for key in IO_FIELDS}
 
 
 def system():
@@ -175,8 +180,7 @@ class Processes:
             old = self.previous.get(key, {})
             row = dict(pid=pid, name=info["name"], game=is_game, state=info["state"],
                        start=round(info["born"] / HZ - origin, 3), rss_kb=info["rss_kb"],
-                       read_bytes=delta(info, old, "read_bytes"),
-                       write_bytes=delta(info, old, "write_bytes"),
+                       **io_delta(info, old),
                        threads=[], **measure(info, old, elapsed))
             current[key] = info
             with suppress(OSError):
@@ -186,13 +190,15 @@ class Processes:
                         continue
                     tid = int(task.name)
                     tkey = key + (tid, thread["born"])
+                    thread.update(numbers(task / "io"))
+                    prior = self.previous.get(tkey, {})
                     current[tkey] = thread
                     wait = read(task / "wchan").strip() if thread["state"] != "R" else ""
                     row["threads"].append(dict(
-                        tid=tid, name=thread["name"], state=thread["state"],
+                        tid=tid, born=thread["born"], name=thread["name"], state=thread["state"],
                         leader=pid == tid, shader=bool(SHADER.search(thread["name"])),
                         wait=None if wait in ("", "0", "-") else wait,
-                        **measure(thread, self.previous.get(tkey, {}), elapsed)))
+                        **io_delta(thread, prior), **measure(thread, prior, elapsed)))
             rows.append(row)
         self.previous = current
         return rows

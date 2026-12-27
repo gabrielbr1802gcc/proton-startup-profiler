@@ -14,8 +14,10 @@ from . import __version__
 from .analysis import analyze
 from .collect import collect
 from .events import log_argument
+from .milestones import comparison_marks
 from .report import write_reports
 from .steam import discover
+from .storage import topology
 
 
 def share(report, user):
@@ -40,26 +42,44 @@ def share(report, user):
 
 def compare(paths):
     app = None
-    baseline = None
-    print("App\tProton\tOptions\tProcess s\tWindow s\tMenu s\tΔ menu s\tRun")
-    for index, directory in enumerate(paths):
-        meta = json.loads((directory / "meta.json").read_text())
+    print("App\tProton\tOptions\tProcess s\tWindow s\tInit s\tΔ init s\tMenu s\tΔ menu s\tEnd s\tRun")
+    for index, path in enumerate(paths):
+        if path.is_dir():
+            meta = json.loads((path / "meta.json").read_text())
+            document = meta
+            if (path / "report.json").is_file():
+                document = json.loads((path / "report.json").read_text())
+            elif (path / "samples.jsonl").is_file():
+                document = analyze(path)
+        else:
+            document = json.loads(path.read_text())
+            meta = {"app_id": document["app_id"]}
         if app is not None and app != meta["app_id"]:
             raise ValueError("Comparison requires the same App ID.")
         app = meta["app_id"]
-        marks = meta["marks"]
-        menu = marks.get("menu")
+        marks = comparison_marks(document)
+        menu = marks["menu_interactive"]
+        init = marks["menu_initialization"]
         if index == 0:
-            baseline = menu
+            baseline, first_init = menu, init
+        init_change = round(init - first_init, 3) if init is not None and first_init is not None else None
         change = round(menu - baseline, 3) if baseline is not None and menu is not None else None
-        print(app, repr(meta["proton"]), repr(meta["options"]), marks.get("game_process"),
-              marks.get("window"), menu, change, directory.name, sep="\t")
+        print(app, repr(meta.get("proton", "unknown")), repr(meta.get("options", "")),
+              marks.get("game_process"), marks.get("window"), init, init_change, menu, change,
+              marks.get("collection_end"), path.name, sep="\t")
 
 
 def positive(value):
     number = float(value)
     if not math.isfinite(number) or number < 0.25:
         raise argparse.ArgumentTypeError("Expected at least 0.25 seconds.")
+    return number
+
+
+def post_menu(value):
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise argparse.ArgumentTypeError("Expected zero or more seconds.")
     return number
 
 
@@ -79,6 +99,8 @@ def main():
     run.add_argument("--options", default="", help="Local label for existing launch options")
     run.add_argument("--interval", type=positive, default=1.0)
     run.add_argument("--timeout", type=positive, default=420.0)
+    run.add_argument("--post-menu", type=post_menu, default=3.0, metavar="SECONDS",
+                     help="Keep recording for this long after Enter (default 3)")
     run.add_argument("--log", type=log_argument, action="append", default=[], metavar="SOURCE=PATH")
     run.add_argument("--no-gpu", action="store_true")
     rebuild = commands.add_parser("analyze", help="Rebuild reports from a run")
@@ -101,7 +123,9 @@ def main():
             game = discover(args.app, args.steam_root)
             if args.command == "doctor":
                 print(f"Steam: {game.root}\nGame: {game.directory}\nPrefix: {game.prefix}")
-                for tool in ("steam", "nvidia-smi", "xprop", "setfacl"):
+                for name, item in topology(game).items():
+                    print(f"{name}: {item}")
+                for tool in ("steam", "nvidia-smi", "xprop", "setfacl", "iostat"):
                     print(f"{tool}: {shutil.which(tool) or 'missing'}")
                 print("X11 display:", bool(os.getenv("DISPLAY")))
                 print("Existing logs:", [kind for kind, path in game.logs() if path.is_file()])

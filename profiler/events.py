@@ -77,6 +77,7 @@ class Logs:
         self.game = game
         self.extra = extra
         self.tails = {}
+        self.sources = set()
         self.poll(baseline=True)
 
     def poll(self, baseline=False, final=False):
@@ -88,6 +89,7 @@ class Logs:
                     continue
                 tail = self.tails.setdefault(path, Tail())
                 counts = tail.read(path, baseline, final)
+                self.sources.add(source)
             except OSError:
                 counts = Counter(unreadable=1)
             for key, count in counts.items():

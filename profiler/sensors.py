@@ -14,7 +14,8 @@ GPU_QUERY = "index,utilization.gpu,memory.used,memory.total,clocks.gr,clocks.mem
 def gpu_line(line):
     parts = [v.strip() for v in line.split(",")]
     if len(parts) == len(GPU_KEYS) and parts[0].isdigit():
-        return dict(zip(GPU_KEYS, [int(v) if v.isdigit() else None for v in parts]))
+        return dict(zip(GPU_KEYS, [float(v) if re.fullmatch(r"\d+(?:\.\d+)?", v) else None
+                                   for v in parts]))
 
 
 class Nvidia:
